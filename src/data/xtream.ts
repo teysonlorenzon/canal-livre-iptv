@@ -97,7 +97,7 @@ export function errText(err: unknown): string {
   if (cancelled) return 'Carregamento cancelado.';
   if (err instanceof TypeError)
     return location.protocol === 'https:'
-      ? 'Bloqueado: esta página está em https e o servidor da lista usa http. Abra o arquivo baixado direto no navegador do computador.'
+      ? 'O navegador bloqueou a conexão: esta página usa https e o servidor da lista usa http. Use o aplicativo do Zapp IPTV (Windows, Linux, Android ou TV LG), que aceita listas em http.'
       : 'O servidor recusou a conexão vinda do navegador (CORS) ou está fora do ar.';
   return errorMessage(err);
 }

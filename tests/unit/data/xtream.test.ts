@@ -86,8 +86,8 @@ describe('API Xtream', () => {
   it('explica o bloqueio de http em página https', async () => {
     setPageUrl('https://zapp.test/');
     await bootApp({ storage: XTREAM_STORAGE, fetch: xtreamHandler({ '': new TypeError('Failed to fetch') }) });
-    expect(element('#home').textContent).toContain('Bloqueado: esta página está em https');
-    expect(element('#home').textContent).toContain('Atenção: esta página está aberta em https');
+    expect(element('#home').textContent).toContain('O navegador bloqueou a conexão: esta página usa https');
+    expect(element('#home').textContent).not.toContain('Atenção: esta página está aberta em https');
   });
 
   it('avisa quando uma seção falha e abre mesmo assim', async () => {

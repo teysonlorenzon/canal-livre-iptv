@@ -35,8 +35,8 @@ export function renderHome(): void {
   const { activePlaylist, catalog } = state;
   if (!activePlaylist || !catalog) {
     const httpsWarning =
-      location.protocol === 'https:'
-        ? '<p style="color:var(--accent)">Atenção: esta página está aberta em https. Listas e canais em http são bloqueados aqui. Baixe o arquivo e abra direto no navegador do computador.</p>'
+      location.protocol === 'https:' && !state.lastError
+        ? '<p style="color:var(--accent)">Atenção: esta página está aberta em https. Listas e canais em http são bloqueados aqui. Use o aplicativo do Zapp IPTV (Windows, Linux, Android ou TV LG) para listas em http.</p>'
         : '';
     if (state.lastError && activePlaylist) {
       homeScreen.innerHTML = `<div class="welcome"><h2>Não foi possível abrir “${esc(activePlaylist.name)}”</h2><p>${esc(state.lastError)}</p>${httpsWarning}<div class="row" style="justify-content:center"><button class="btn primary" id="wRetry">Tentar de novo</button><button class="btn" id="wAdd">Configurações</button></div></div>`;
