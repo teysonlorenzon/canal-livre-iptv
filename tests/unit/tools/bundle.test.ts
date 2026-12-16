@@ -34,7 +34,11 @@ describe('build', () => {
   describe('opções do esbuild', () => {
     it('gera bundle minificado com a entrada padrão do player', () => {
       expect(bundleOptions('/saida', { target: 'chrome68' })).toMatchObject({
-        entryPoints: { head: join(root, 'src/head.ts'), app: join(root, 'src/main.ts') },
+        entryPoints: {
+          head: join(root, 'src/head.ts'),
+          app: join(root, 'src/main.ts'),
+          'vendor/tensorflow': join(root, 'src/vendor/tensorflow.ts'),
+        },
         outdir: '/saida',
         bundle: true,
         format: 'iife',

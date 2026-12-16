@@ -1,3 +1,6 @@
+import '@tensorflow/tfjs-backend-cpu';
+
+import * as tensorflow from '@tensorflow/tfjs-core';
 import type Hls from 'hls.js';
 import type Mpegts from 'mpegts.js';
 
@@ -177,4 +180,9 @@ export function installFakeMediaLibraries(): void {
     Hls: FakeHls satisfies Pick<typeof Hls, 'isSupported'>,
     mpegts: fakeMpegts satisfies Pick<typeof Mpegts, 'isSupported'>,
   });
+}
+
+/** Instala na página o TensorFlow.js de verdade (núcleo e backend CPU), como o `vendor/tensorflow.js` faz. */
+export function installTensorflow(): void {
+  Object.assign(window, { tf: tensorflow });
 }

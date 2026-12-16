@@ -1,3 +1,4 @@
+import type * as Tensorflow from '@tensorflow/tfjs-core';
 import type Hls from 'hls.js';
 import type Mpegts from 'mpegts.js';
 
@@ -59,6 +60,8 @@ declare global {
     Hls?: typeof Hls;
     /** Biblioteca mpegts.js, carregada por `vendor/mpegts.js`. */
     mpegts?: typeof Mpegts;
+    /** TensorFlow.js (núcleo e backend CPU), carregado por `vendor/tensorflow.js`. */
+    tf?: typeof Tensorflow;
     Capacitor?: CapacitorRuntime;
   }
 

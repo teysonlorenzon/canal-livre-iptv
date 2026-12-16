@@ -1,6 +1,6 @@
 /**
  * Monta o player para cada plataforma: gera `app.js` e `app.css` a partir da entrada da plataforma
- * (bundle minificado e convertido para o navegador alvo), `head.js`, o `index.html` e copia
+ * (bundle minificado e convertido para o navegador alvo), `head.js`, `vendor/tensorflow.js` (TensorFlow.js das recomendações, baixado só quando preciso), o `index.html` e copia
  * hls.js/mpegts.js para dentro da pasta (sem depender de CDN).
  */
 import { execFileSync } from 'node:child_process';
@@ -41,7 +41,7 @@ interface BundleOptions {
  */
 export function bundleOptions(outDir: string, { target, entry = join(root, 'src/main.ts'), minify = true }: BundleOptions): BuildOptions {
   return {
-    entryPoints: { head: join(root, 'src/head.ts'), app: entry },
+    entryPoints: { head: join(root, 'src/head.ts'), app: entry, 'vendor/tensorflow': join(root, 'src/vendor/tensorflow.ts') },
     outdir: outDir,
     bundle: true,
     format: 'iife',

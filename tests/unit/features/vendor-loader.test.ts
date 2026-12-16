@@ -1,5 +1,5 @@
 import { preloadHlsLibrary, whenLibraryReady } from '../../../src/features/player/vendor-loader';
-import { FakeHls, fakeMpegts, installFakeMediaLibraries } from '../support/media';
+import { FakeHls, fakeMpegts, installFakeMediaLibraries, installTensorflow } from '../support/media';
 
 /** Scripts que a página tentou baixar, por endereço. */
 let requestedScripts: HTMLScriptElement[] = [];
@@ -40,6 +40,19 @@ describe('carregamento sob demanda das bibliotecas de vídeo', () => {
     requestedScripts[0]?.onload?.(new Event('load'));
     expect(firstWaiter).toHaveBeenCalledTimes(1);
     expect(secondWaiter).toHaveBeenCalledTimes(1);
+  });
+
+  it('baixa o TensorFlow.js só quando as recomendações pedem', () => {
+    Object.assign(window, { tf: undefined });
+    const onReady = jest.fn();
+    whenLibraryReady('tensorflow', onReady);
+    expect(requestedScripts[0]?.getAttribute('src')).toBe('vendor/tensorflow.js');
+    installTensorflow();
+    requestedScripts[0]?.onload?.(new Event('load'));
+    expect(onReady).toHaveBeenCalledTimes(1);
+    whenLibraryReady('tensorflow', onReady);
+    expect(onReady).toHaveBeenCalledTimes(2);
+    expect(requestedScripts).toHaveLength(1);
   });
 
   it('chama mesmo quando o download falha, para o motor tratar a falta da biblioteca', () => {

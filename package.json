@@ -49,6 +49,8 @@
     "@playwright/test": "^1.64.1",
     "@swc/core": "^1.16.20",
     "@swc/jest": "^0.2.39",
+    "@tensorflow/tfjs-backend-cpu": "4.22.0",
+    "@tensorflow/tfjs-core": "4.22.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.6",
     "@webos-tools/cli": "3.2.6",
@@ -64,6 +66,7 @@
     "jest-environment-jsdom": "^30.5.2",
     "mpegts.js": "1.7.3",
     "prettier": "^3.9.10",
+    "resedit": "^1.7.2",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.72.1"
   },
@@ -71,6 +74,7 @@
     "appId": "com.zappiptv.desktop",
     "productName": "Zapp IPTV",
     "compression": "maximum",
+    "afterPack": "apps/desktop/after-pack.cjs",
     "electronLanguages": [
       "pt-BR",
       "en-US"
@@ -99,7 +103,7 @@
         "nsis",
         "zip"
       ],
-      "icon": "apps/desktop/build/icon.png",
+      "icon": "apps/desktop/build/icon.ico",
       "signAndEditExecutable": false
     },
     "nsis": {

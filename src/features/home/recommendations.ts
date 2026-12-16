@@ -1,16 +1,26 @@
 import { state } from '../../core/state';
 import type { Item, OnDemandSection, SectionData } from '../../core/types';
 import { ADULT_PATTERN } from '../../core/utils';
+import { whenLibraryReady } from '../player/vendor-loader';
+import {
+  buildFeatureVector,
+  NEGATIVES_PER_POSITIVE,
+  sampleNegatives,
+  seededRandom,
+  seedFromText,
+  type TitleSignals,
+  type TrainingExample,
+} from './recommendation-features';
+import { scoreCandidates } from './recommendation-model';
 
 /**
- * Recomendações do perfil ativo a partir do histórico de filmes e séries da lista ativa.
- * Tudo é calculado na hora a partir de `userData.hist` (que já é por perfil e por lista):
- * não há nada salvo à parte, então limpar o histórico ou remover um item zera ou atualiza
- * as recomendações automaticamente.
- *
- * Cada título assistido pesa conforme o quanto foi visto e há quanto tempo. Com esses pesos,
- * monta-se o gosto do perfil: categorias da mesma seção, gêneros (palavras do nome da
- * categoria, que valem entre filmes e séries) e palavras dos títulos (franquias e sequências).
+ * Recomendações do perfil ativo, calculadas por um modelo do TensorFlow.js treinado no aparelho
+ * com o histórico de filmes e séries da lista ativa (nada sai do aparelho). Cada título assistido é
+ * um exemplo positivo, com peso pelo quanto foi visto e há quanto tempo; títulos sorteados do
+ * catálogo são os negativos. O modelo dá uma nota a cada título da seção e os melhores aparecem.
+ * Nada é salvo à parte: o treino recomeça quando o histórico muda, e limpar o histórico zera tudo.
+ * O treino é assíncrono: `recommendedItems` devolve o último resultado pronto e, quando o modelo
+ * termina, avisa quem se registrou em `onRecommendationsRefined`.
  */
 
 /** Máximo de títulos recomendados por seção. */
@@ -19,12 +29,6 @@ const RECOMMENDATION_SIZE = 20;
 const RECOMMENDATION_MAX_PER_CATEGORY = 6;
 /** Em quantos dias o peso de um título assistido cai pela metade. */
 const RECOMMENDATION_HALF_LIFE_DAYS = 30;
-/** Uma palavra de título só liga franquias se aparecer em até esta fração dos itens da seção… */
-const TITLE_WORD_MAX_SHARE = 0.002;
-/** …ou em até esta quantidade de itens (o que for maior). */
-const TITLE_WORD_MIN_LIMIT = 20;
-/** Janela (em dias) em que títulos recém-adicionados ganham um pequeno bônus. */
-const RECOMMENDATION_NEW_DAYS = 60;
 /** Palavras de nomes de categoria que não indicam gênero. */
 const GENERIC_CATEGORY_WORDS: Set<string> = new Set([
   'filme',
@@ -144,48 +148,25 @@ const titleWords = (name: string): string[] => [
   ...new Set(plainWords(name).filter(word => word.length >= 4 && !/^\d+$/.test(word) && !COMMON_TITLE_WORDS.has(word))),
 ];
 
-/**
- * Soma um valor numa chave de um mapa de pesos.
- * @param weights Mapa de pesos.
- * @param key Chave.
- * @param value Valor a somar.
- */
-const addWeight = (weights: Map<string, number>, key: string, value: number): void => {
-  weights.set(key, (weights.get(key) || 0) + value);
-};
-/**
- * Divide todos os pesos pelo maior, deixando-os entre 0 e 1.
- * @param weights Mapa de pesos.
- * @returns O mesmo mapa, normalizado.
- */
-function normalizeWeights(weights: Map<string, number>): Map<string, number> {
-  const highest = Math.max(0, ...weights.values());
-  if (highest > 0) weights.forEach((value, key) => weights.set(key, value / highest));
-  return weights;
-}
-
-/** Palavras dos títulos de uma seção. */
-interface TitleWordIndex {
-  /** Palavras do título de cada item, na mesma ordem de `items`. */
-  itemWords: string[][];
-  /** Em quantos itens cada palavra aparece. */
-  wordCounts: Map<string, number>;
-}
-
 /** Índices de uma seção. */
 interface SectionIndex {
   /** Item por chave. */
   byKey: Map<string, Item>;
   /** Nome de cada categoria. */
   categoryNames: Map<string, string>;
-  /** Palavras dos títulos, montadas só quando forem pedidas. */
-  titleWords: TitleWordIndex | null;
 }
 
 /** Títulos recomendados e o motivo. */
 export interface Recommendations {
   items: Item[];
   reason: string;
+}
+
+/** Títulos assistidos do perfil, com o peso de cada um. */
+interface WatchedTitle {
+  sectionName: OnDemandSection;
+  item: Item;
+  weight: number;
 }
 
 /** Índices já montados por seção. */
@@ -202,7 +183,6 @@ export function recommendationIndex(sectionData: SectionData): SectionIndex {
     index = {
       byKey: new Map(sectionData.items.map(item => [String(item.k), item])),
       categoryNames: new Map(sectionData.cats.map(category => [category.id, category.name])),
-      titleWords: null,
     };
     recommendationIndexes.set(sectionData, index);
   }
@@ -210,23 +190,11 @@ export function recommendationIndex(sectionData: SectionData): SectionIndex {
 }
 
 /**
- * Monta o índice de palavras dos títulos de uma seção.
- * @param sectionData Seção.
- * @returns Palavras de cada item e em quantos itens cada palavra aparece.
- */
-function buildTitleWordIndex(sectionData: SectionData): TitleWordIndex {
-  const itemWords = sectionData.items.map(item => titleWords(item.name)),
-    wordCounts = new Map<string, number>();
-  itemWords.forEach(words => words.forEach(word => addWeight(wordCounts, word, 1)));
-  return { itemWords, wordCounts };
-}
-
-/**
  * Títulos assistidos do histórico (filmes e séries da lista ativa), com o peso de cada um:
  * quanto foi visto (90% ou mais conta inteiro, mínimo 25%) vezes a recência (meia-vida de 30 dias).
  * @returns Títulos assistidos.
  */
-function watchedTitles(): { sectionName: OnDemandSection; item: Item; weight: number }[] {
+function watchedTitles(): WatchedTitle[] {
   const now = Date.now();
   const catalog = state.catalog;
   if (!catalog) return [];
@@ -251,12 +219,121 @@ function watchedTitles(): { sectionName: OnDemandSection; item: Item; weight: nu
     .filter(watchedTitle => watchedTitle !== null);
 }
 
-/** Recomendações já calculadas. */
+/** Recomendações já calculadas por seção, com a assinatura do histórico em que foram feitas. */
 const recommendationCache = new WeakMap<SectionData, { signature: string; result: Recommendations }>();
+/** Quem é avisado quando o modelo termina de treinar. */
+let refinedListener: (() => void) | null = null;
+
+/**
+ * Registra quem redesenha as prateleiras quando o modelo termina de treinar.
+ * @param listener Função chamada ao terminar.
+ */
+export function onRecommendationsRefined(listener: () => void): void {
+  refinedListener = listener;
+}
+
+/**
+ * Sinais de um título que o modelo usa.
+ * @param item Título.
+ * @param categoryName Nome da categoria do título.
+ * @returns Sinais.
+ */
+function titleSignals(item: Item, categoryName: string): TitleSignals {
+  return {
+    genres: genreWords(categoryName),
+    words: titleWords(item.name),
+    category: item.cat,
+    rating: item.rate || 0,
+    ageInDays: item.added ? (Date.now() / 1000 - item.added) / 86400 : Infinity,
+  };
+}
+
+/**
+ * Escolhe os títulos finais: sem repetir versões do mesmo título e com um máximo por categoria.
+ * @param scored Candidatos com nota, do melhor para o pior.
+ * @param watchedNames Nomes simplificados do que já foi assistido.
+ * @returns Até `RECOMMENDATION_SIZE` títulos.
+ */
+function pickDiverseItems(scored: { item: Item; score: number }[], watchedNames: Set<string>): Item[] {
+  const items: Item[] = [],
+    usedNames = new Set(watchedNames),
+    countByCategory = new Map<string, number>();
+  for (const { item } of scored) {
+    const nameKey = topNameKey(item.name);
+    if (usedNames.has(nameKey) || (countByCategory.get(item.cat) || 0) >= RECOMMENDATION_MAX_PER_CATEGORY) continue;
+    usedNames.add(nameKey);
+    countByCategory.set(item.cat, (countByCategory.get(item.cat) || 0) + 1);
+    items.push(item);
+    if (items.length === RECOMMENDATION_SIZE) break;
+  }
+  return items;
+}
+
+/**
+ * Treina o modelo com o histórico e dá uma nota a cada título elegível da seção.
+ * @param sectionName Seção.
+ * @param sectionData Dados da seção.
+ * @param signature Assinatura do histórico no momento do pedido.
+ * @param watched Títulos assistidos e seus pesos.
+ */
+function trainRecommendations(sectionName: OnDemandSection, sectionData: SectionData, signature: string, watched: WatchedTitle[]): void {
+  const catalog = state.catalog;
+  whenLibraryReady('tensorflow', () => {
+    void (async () => {
+      if (!catalog) return;
+      const categoryNameOf = (section: OnDemandSection, item: Item): string => {
+        const data = catalog[section];
+        return data ? recommendationIndex(data).categoryNames.get(item.cat) || '' : '';
+      };
+      const watchedKeys = new Set(
+        watched.filter(watchedTitle => watchedTitle.sectionName === sectionName).map(watchedTitle => String(watchedTitle.item.k)),
+      );
+      const allowedCategories = visibleCategoryIds(sectionName);
+      const candidates = sectionData.items.filter(item => !watchedKeys.has(String(item.k)) && allowedCategories.has(item.cat));
+      const positives: TrainingExample[] = watched.map(watchedTitle => ({
+        features: buildFeatureVector(titleSignals(watchedTitle.item, categoryNameOf(watchedTitle.sectionName, watchedTitle.item))),
+        label: 1,
+        weight: watchedTitle.weight,
+      }));
+      const negatives: TrainingExample[] = sampleNegatives(
+        candidates,
+        positives.length * NEGATIVES_PER_POSITIVE,
+        seededRandom(seedFromText(signature)),
+      ).map(item => ({ features: buildFeatureVector(titleSignals(item, categoryNameOf(sectionName, item))), label: 0, weight: 1 }));
+      let probabilities: number[] = [];
+      try {
+        probabilities = await scoreCandidates([...positives, ...negatives], candidates.length, index => {
+          const candidate = candidates[index];
+          return buildFeatureVector(
+            titleSignals(candidate ?? { k: '', name: '', cat: '' }, candidate ? categoryNameOf(sectionName, candidate) : ''),
+          );
+        });
+      } catch {
+        return;
+      }
+      const current = recommendationCache.get(sectionData);
+      if (!probabilities.length || !current || current.signature !== signature) return;
+      const scored = candidates
+        .map((item, index) => ({ item, score: probabilities[index] ?? 0 }))
+        .sort((first, second) => second.score - first.score);
+      const watchedNames = new Set(watched.map(watchedTitle => topNameKey(watchedTitle.item.name)));
+      const watchedHere = watched
+        .filter(watchedTitle => watchedTitle.sectionName === sectionName)
+        .sort((first, second) => second.weight - first.weight);
+      const reason = watchedHere[0]
+        ? 'Porque você assistiu “' + watchedHere[0].item.name + '”' + (watchedHere.length > 1 ? ' e outros' : '')
+        : 'Com base no que você assistiu';
+      recommendationCache.set(sectionData, { signature, result: { items: pickDiverseItems(scored, watchedNames), reason } });
+      refinedListener?.();
+    })();
+  });
+}
+
 /**
  * Recomendações de filmes ou séries para o perfil ativo. Deixa de fora o que já foi assistido
- * (e outras versões do mesmo título), categorias ocultas, bloqueadas ou adultas e títulos sem
- * nenhuma ligação com o histórico.
+ * (e outras versões do mesmo título), categorias ocultas, bloqueadas ou adultas. Devolve o último
+ * resultado pronto (vazio enquanto o primeiro treino não termina) e começa a treinar de novo
+ * quando o histórico, as categorias ocultas ou as bloqueadas mudam.
  * @param sectionName Seção.
  * @returns Até 20 títulos e o texto do motivo (vazio se não houver).
  */
@@ -277,81 +354,11 @@ export function recommendedItems(sectionName: OnDemandSection): Recommendations 
   ].join('#');
   const cached = recommendationCache.get(sectionData);
   if (cached && cached.signature === signature) return cached.result;
-
   const watched = watchedTitles();
-  const categoryWeights = new Map<string, number>(),
-    genreWeights = new Map<string, number>(),
-    titleWordWeights = new Map<string, number>(),
-    watchedKeys = new Set<string>(),
-    watchedNames = new Set<string>();
-  for (const watchedTitle of watched) {
-    const watchedSection = catalog[watchedTitle.sectionName];
-    const categoryName = watchedSection ? recommendationIndex(watchedSection).categoryNames.get(watchedTitle.item.cat) || '' : '';
-    if (watchedTitle.sectionName === sectionName) {
-      addWeight(categoryWeights, watchedTitle.item.cat, watchedTitle.weight);
-      watchedKeys.add(String(watchedTitle.item.k));
-    }
-    genreWords(categoryName).forEach(word => addWeight(genreWeights, word, watchedTitle.weight));
-    titleWords(watchedTitle.item.name).forEach(word => addWeight(titleWordWeights, word, watchedTitle.weight));
-    watchedNames.add(topNameKey(watchedTitle.item.name));
-  }
-  normalizeWeights(categoryWeights);
-  normalizeWeights(genreWeights);
-  normalizeWeights(titleWordWeights);
-  if (!categoryWeights.size && !genreWeights.size) {
-    recommendationCache.set(sectionData, { signature, result: empty });
-    return empty;
-  }
-
-  const allowedCategories = visibleCategoryIds(sectionName);
-  const genreScoreByCategory = new Map(
-    sectionData.cats.map(category => [category.id, Math.max(0, ...genreWords(category.name).map(word => genreWeights.get(word) || 0))]),
-  );
-  const nowInSeconds = Date.now() / 1000;
-  const scored: { item: Item; score: number }[] = [];
-  const index = recommendationIndex(sectionData);
-  if (titleWordWeights.size && !index.titleWords) index.titleWords = buildTitleWordIndex(sectionData);
-  const titleWordIndex = index.titleWords;
-  if (titleWordIndex) {
-    const titleWordLimit = Math.max(TITLE_WORD_MIN_LIMIT, sectionData.items.length * TITLE_WORD_MAX_SHARE);
-    titleWordWeights.forEach((_, word) => {
-      if ((titleWordIndex.wordCounts.get(word) || 0) > titleWordLimit) titleWordWeights.delete(word);
-    });
-  }
-  sectionData.items.forEach((item, itemIndex) => {
-    if (watchedKeys.has(String(item.k)) || !allowedCategories.has(item.cat)) return;
-    const itemWords = titleWordIndex?.itemWords[itemIndex] ?? [];
-    const titleScore = titleWordWeights.size
-      ? Math.min(2, 0.8 * itemWords.reduce((total, word) => total + (titleWordWeights.get(word) || 0), 0))
-      : 0;
-    const affinity = Math.max(categoryWeights.get(item.cat) || 0, 0.6 * (genreScoreByCategory.get(item.cat) || 0)) + titleScore;
-    if (affinity <= 0) return;
-    const ageInDays = item.added ? (nowInSeconds - item.added) / 86400 : Infinity;
-    const newBonus = ageInDays >= 0 && ageInDays < RECOMMENDATION_NEW_DAYS ? 0.2 * (1 - ageInDays / RECOMMENDATION_NEW_DAYS) : 0;
-    scored.push({ item, score: affinity + ((item.rate || 0) / 10) * 0.3 + newBonus });
-  });
-  scored.sort((first, second) => second.score - first.score);
-
-  const items: Item[] = [],
-    usedNames = new Set(watchedNames),
-    countByCategory = new Map<string, number>();
-  for (const { item } of scored) {
-    const nameKey = topNameKey(item.name);
-    if (usedNames.has(nameKey) || (countByCategory.get(item.cat) || 0) >= RECOMMENDATION_MAX_PER_CATEGORY) continue;
-    usedNames.add(nameKey);
-    addWeight(countByCategory, item.cat, 1);
-    items.push(item);
-    if (items.length === RECOMMENDATION_SIZE) break;
-  }
-  const watchedHere = watched
-    .filter(watchedTitle => watchedTitle.sectionName === sectionName)
-    .sort((first, second) => second.weight - first.weight);
-  const reason = watchedHere[0]
-    ? 'Porque você assistiu “' + watchedHere[0].item.name + '”' + (watchedHere.length > 1 ? ' e outros' : '')
-    : 'Com base no que você assistiu';
-  const result = { items, reason };
-  recommendationCache.set(sectionData, { signature, result });
-  return result;
+  if (!watched.length) return empty;
+  recommendationCache.set(sectionData, { signature, result: cached?.result ?? empty });
+  trainRecommendations(sectionName, sectionData, signature, watched);
+  return cached?.result ?? empty;
 }
 
 /**

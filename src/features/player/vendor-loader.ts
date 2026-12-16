@@ -1,10 +1,11 @@
-/** Bibliotecas de vídeo baixadas só quando um motor precisa delas. */
-export type VendorLibrary = 'hls' | 'mpegts';
+/** Bibliotecas baixadas só quando são necessárias: motores de vídeo e o TensorFlow.js das recomendações. */
+export type VendorLibrary = 'hls' | 'mpegts' | 'tensorflow';
 
 /** Arquivo de cada biblioteca e como saber se ela já está na página. */
 const LIBRARIES: Record<VendorLibrary, { path: string; isLoaded: () => boolean }> = {
   hls: { path: 'vendor/hls.min.js', isLoaded: () => window.Hls !== undefined },
   mpegts: { path: 'vendor/mpegts.js', isLoaded: () => window.mpegts !== undefined },
+  tensorflow: { path: 'vendor/tensorflow.js', isLoaded: () => window.tf !== undefined },
 };
 
 /** Esperas em andamento, para não baixar a mesma biblioteca duas vezes. */

@@ -11,6 +11,7 @@ import {
   XTREAM_STORAGE,
   xtreamHandler,
 } from '../support/fixtures';
+import { installTensorflow } from '../support/media';
 
 const PAGE_URL = 'http://127.0.0.1:8765/';
 const SECONDS_IN_DAY = 86400;
@@ -368,10 +369,18 @@ describe('tela inicial', () => {
     ];
     const movies = sectionData([movie(1), movie(2), movie(3, { name: 'Outro' })], { acao: 'Ação' });
     const seriesData = sectionData([series(1), series(2, { name: 'Outra' })], { drama: 'Drama' });
+    /** Espera o modelo treinar e a home se redesenhar com as recomendações. */
+    const modelFinished = async (): Promise<void> => {
+      for (let step = 0; step < 40; step++) await advance(50);
+    };
+
+    beforeEach(() => installTensorflow());
 
     it('mostra recomendações e títulos assistidos', async () => {
       const app = await bootApp();
       openCatalog(app, catalog({ vod: movies, series: seriesData }), userData({ hist: watchedHistory }));
+      expect(document.querySelector('.shelf-recvod')).toBeNull();
+      await modelFinished();
       expect(element('.shelf-recvod').textContent).toContain('Filmes recomendados');
       expect(element('.shelf-recvod').textContent).toContain('Porque você assistiu “Filme 1”');
       expect(element('.shelf-recseries').textContent).toContain('Séries recomendadas');
@@ -379,6 +388,15 @@ describe('tela inicial', () => {
       expect(element('.shelf-watchedvod').textContent).toContain('Filme 1');
       expect(element('.shelf-watchedseries').textContent).toContain('Séries assistidas');
       expect(element('.shelf-watchedseries').textContent).toContain('Série 1');
+    });
+
+    it('não redesenha a home quando o modelo termina com outra tela aberta', async () => {
+      const app = await bootApp();
+      openCatalog(app, catalog({ vod: movies, series: seriesData }), userData({ hist: watchedHistory }));
+      element('[data-sec="vod"]').click();
+      await modelFinished();
+      expect(element('#home').hidden).toBe(true);
+      expect(element('#home').innerHTML).not.toContain('shelf-recvod');
     });
 
     it('filme pela metade não conta como assistido', async () => {
@@ -420,6 +438,7 @@ describe('tela inicial', () => {
     it('abre a recomendação e o título assistido', async () => {
       const app = await bootApp();
       openCatalog(app, catalog({ vod: movies, series: seriesData }), userData({ hist: watchedHistory }));
+      await modelFinished();
       element('[data-rec="vod"]').click();
       expect(element('#detailBody').textContent).toContain('Filme 2');
       element('#mClose').click();
@@ -438,6 +457,7 @@ describe('tela inicial', () => {
     it('ignora cartões inválidos', async () => {
       const app = await bootApp();
       openCatalog(app, catalog({ vod: movies, series: seriesData }), userData({ hist: watchedHistory }));
+      await modelFinished();
       const recommendation = element('[data-rec="vod"]'),
         watched = element('[data-watched="vod"]');
       recommendation.dataset.i = '9';

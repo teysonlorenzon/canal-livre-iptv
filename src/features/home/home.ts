@@ -1,4 +1,4 @@
-import { rescueFocus } from '../../core/a11y';
+import { preservingFocus, rescueFocus } from '../../core/a11y';
 import { $, $optional, query, queryAll } from '../../core/dom';
 import { isOnDemandSection, isSectionName } from '../../core/guards';
 import { removeHistoryEntry, removeRecentChannel, state } from '../../core/state';
@@ -13,7 +13,14 @@ import { playLive, playMedia } from '../player/player';
 import { openPlaylist } from '../playlists/playlists';
 import { openSection, withPin } from '../section/section';
 import { openSettings } from '../settings/settings';
-import { recommendationIndex, type Recommendations, recommendedItems, topNameKey, visibleCategoryIds } from './recommendations';
+import {
+  onRecommendationsRefined,
+  recommendationIndex,
+  type Recommendations,
+  recommendedItems,
+  topNameKey,
+  visibleCategoryIds,
+} from './recommendations';
 
 /**
  * Alterna entre a tela inicial e a tela de seção.
@@ -487,6 +494,10 @@ export function initHome(): void {
   $('goHome').onclick = () => show('home');
 
   showSavedTheme();
+
+  onRecommendationsRefined(() => {
+    if (!$('home').hidden) preservingFocus($('home'), renderHome, () => $('appTitle'));
+  });
 
   /**
    * Alterna o tema (automático → claro → escuro) e avisa qual ficou ativo.
