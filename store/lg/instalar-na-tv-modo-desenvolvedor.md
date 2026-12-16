@@ -4,7 +4,7 @@ Para quem não quer esperar a LG Content Store. Vale para TVs LG com webOS. A se
 desenvolvedor expira e precisa ser renovada de tempos em tempos (veja o passo 6).
 
 Você vai precisar de: a TV LG, um computador (Windows, Mac ou Linux) na mesma rede Wi-Fi da TV,
-uma conta gratuita em https://webostv.developer.lge.com e o arquivo `com.zappiptv.tv_1.1.3_all.ipk`.
+uma conta gratuita em https://webostv.developer.lge.com e o arquivo `com.zappiptv.tv_1.1.4_all.ipk`.
 
 ## 1. Ativar o modo desenvolvedor na TV
 
@@ -48,7 +48,7 @@ ares-device-info --device tv
 Na pasta onde está o arquivo `.ipk`:
 
 ```bash
-ares-install --device tv com.zappiptv.tv_1.1.3_all.ipk
+ares-install --device tv com.zappiptv.tv_1.1.4_all.ipk
 ares-launch --device tv com.zappiptv.tv
 ```
 
